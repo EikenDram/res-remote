@@ -1,6 +1,6 @@
 # ResRemote — architecture overview
 
-Status: design sketch, no implementation yet. Last revised 2026-07-31.
+Status: design sketch, no implementation yet. Last revised 2026-08-01.
 
 ## Goals
 
@@ -17,7 +17,7 @@ flowchart TB
   subgraph DEVHOST["dev machine · poor connection"]
     VSX["VS Code extension"]
     AGENT["local agent (Go)"]
-    CLONE["local git clone"]
+    CLONE["local git clone(s)"]
     VSX -->|localhost, plain WS/HTTP| AGENT
   end
 
@@ -25,32 +25,72 @@ flowchart TB
     APK["Android app · embedded Go agent + WebView"]
   end
 
-  subgraph VPS["VPS · Debian, portable to home box / WSL2"]
-    subgraph GO["Go server"]
-      REG["session registry"]
-      BRIDGE["tmux bridge"]
-      ADAPT["tool adapters"]
-      GITOPS["git endpoints"]
+  subgraph VPSA["VPS A · Debian, portable to home box / WSL2"]
+    subgraph GOA["Go server"]
+      REGA["session registry"]
+      BRIDGEA["tmux bridge"]
+      ADAPTA["tool adapters"]
+      GITOPSA["git endpoints"]
     end
-    subgraph SESS["tmux sessions"]
-      S1["claude · project A"]
-      S2["other CLI · project B"]
+    subgraph SESSA["tmux sessions"]
+      SA1["claude · project A"]
     end
-    GITEA["Gitea"]
+    GITEAA["Gitea / remote"]
   end
 
-  AGENT -->|offset catch-up + dedup submit, mTLS over QUIC| GO
-  APK -->|offset catch-up + dedup submit, mTLS over QUIC| GO
-  BRIDGE -->|send-keys / pipe-pane| SESS
-  ADAPT -.-> BRIDGE
-  REG -.-> SESS
-  GITOPS -->|commit / push / pull / rebase, localhost| GITEA
-  CLONE -->|pull, fast-forward only| GITEA
+  subgraph VPSB["VPS B · same shape, independent"]
+    GOB["Go server"]
+    SESSB["tmux sessions"]
+    GITEAB["Gitea / remote"]
+  end
+
+  AGENT -->|one QUIC connection per configured server, mTLS| GOA
+  AGENT -->|one QUIC connection per configured server, mTLS| GOB
+  APK -->|same, per configured server| GOA
+  APK -->|same, per configured server| GOB
+  BRIDGEA -->|send-keys / pipe-pane| SESSA
+  ADAPTA -.-> BRIDGEA
+  REGA -.-> SESSA
+  GITOPSA -->|commit / push / pull / rebase, localhost| GITEAA
+  CLONE -->|pull, fast-forward only| GITEAA
+  CLONE -->|pull, fast-forward only| GITEAB
 ```
 
 **Legend:** amber-class components (`ADAPT`, session nodes) are the
 per-CLI-tool-swappable path; teal-class components (`GITEA`, `GITOPS`,
-`CLONE`) are the always-local-to-the-VPS git path.
+`CLONE`) are the always-local-to-the-VPS git path. `VPS B` is drawn once as
+a stand-in for however many servers the dev machine has configured — see
+"Multi-server" below.
+
+## Multi-server — the dev machine is the hub, not any one VPS
+
+Nothing about the design should tie a dev machine to a single VPS. A user
+may run res-remote on more than one box (e.g. a cheap VPS for daily work,
+a beefier home server for heavier jobs) and wants both reachable from the
+same VS Code window, not a hard choice made once at setup time.
+
+**Decision: the local agent holds one independent QUIC connection per
+configured server, not a single connection multiplexed by server ID.**
+Each server is its own mTLS identity (see Authentication below) and its
+own resilience domain — a blackout or restart on server A must not affect
+the catch-up/submit loops running against server B. This falls out of the
+existing "idempotent retry, not connection survival" model for free: it's
+already one independent retry loop per unit of work, so "per server" is
+one more dimension that loop already varies along (alongside per-session),
+not new machinery.
+
+The agent's config (`~/.res-remote/config.toml`) holds a **list** of
+servers, each with its own host:port and cert bundle, in place of the
+single-server fields an earlier draft assumed. Adding a server reruns the
+same Phase-1 enrollment wizard described in `workflow.md` — it's a
+per-server action, repeatable any time, not a one-time-ever step.
+
+The localhost-facing side (`pkg/agent/localsrv`, talked to by both the VS
+Code extension and the Android WebView) tags every session/catch-up/submit
+call with a server ID, so the client picks which server a given tmux
+session lives on. This lives entirely in `localsrv` and the servers list,
+so it's not Android- or extension-specific — both clients get the same
+multi-server capability because both go through `localsrv`.
 
 ## Transport & resilience — the important part
 
@@ -169,6 +209,14 @@ inside the Android app via `gomobile bind` (see Components below), so
 Android gets identical resilience to the desktop local agent, not a
 fallback tier.
 
+**Update 2026-08-01 — Capacitor, not a hand-written Kotlin/Compose shell.**
+The Android app is now `webui` itself wrapped by Capacitor (`cap add
+android`), not a separate native project embedding a `WebView`. This
+doesn't change the paragraph above at all — the embedded Go agent
+requirement is unchanged, only what hosts the `.aar` on the native side
+does (a small custom Capacitor plugin instead of a hand-rolled foreground
+service). See Components below and `structure.md` for the detail.
+
 ## Authentication — mutual TLS, folded into the QUIC handshake
 
 The VPS server is reachable from the open internet (dev machine and Android
@@ -206,6 +254,13 @@ need certs — just bind those listeners strictly to `127.0.0.1`, not
 install it into the local agent's config / bake it into the Android build)
 — not recurring, just setup overhead when adding a new device.
 
+**Multi-server implication:** each VPS runs its own private CA (from its
+own `res-remote init`), so a device's cert is scoped to one server, not
+reused across all of them — a dev machine talking to N servers holds N
+distinct cert/key pairs, one per entry in the servers list above, not one
+cert presented everywhere. Provisioning cost is therefore per (device,
+server) pair, not just per device.
+
 ## Components
 
 ### Client side
@@ -215,8 +270,9 @@ install it into the local agent's config / bake it into the Android build)
   action buttons for special TUI prompts, commands + status bar for git
   actions. Talks only to the local agent, never the VPS directly.
 - **Local agent (Go)** — the only process that actually crosses the WAN.
-  Owns the QUIC session to the VPS, runs the offset-catch-up/dedup-submit
-  retry loop, and exposes a trivial localhost interface to the extension.
+  Owns one QUIC session per configured server (see Multi-server above),
+  runs an offset-catch-up/dedup-submit retry loop per server, and exposes
+  a trivial localhost interface to the extension.
   Bundled with and managed by the VS Code extension — installing the
   extension installs/runs the agent, no separate manual step. Still a
   genuinely separate native process (extension host is Node/Electron; agent
@@ -225,13 +281,19 @@ install it into the local agent's config / bake it into the Android build)
   lives on the VPS, not locally, so the agent only needs to be present
   *when you want to talk to the VPS*, not running 24/7. Extension spawns it
   detached on activation if not already running.
-- **Android app** — thin native Kotlin shell (Jetpack Compose) running a
-  foreground service that embeds the Go agent, compiled to an `.aar` via
-  `gomobile bind`. Same relationship as the desktop side: a `WebView`
-  hosts a Vue chat UI (message-bubble view, not raw terminal — see UI
-  notes below) that talks to the embedded agent's local HTTP/WS listener
-  exactly like the VS Code extension talks to its local agent — one app
-  process instead of two, same shape otherwise. Gets full QUIC-based
+- **Android app** — `webui` (the Vue chat UI, message-bubble view not raw
+  terminal — see UI notes below) wrapped as a native Android build via
+  **Capacitor**, not a separate hand-written Kotlin/Compose shell around a
+  `WebView`. Superseded plan: a standalone native project embedding the
+  web UI as one of several parts — Capacitor generates the native Gradle
+  project (`webui/android/`) directly from the same `webui` source that
+  also runs in a browser for desktop-side preview/dev. The Go agent
+  (compiled to an `.aar` via `gomobile bind`) is still embedded in-process
+  — same relationship as the desktop side, agent's local HTTP/WS listener
+  talked to exactly like the VS Code extension talks to its local agent —
+  just fronted by a small custom Capacitor plugin instead of a hand-rolled
+  foreground service. (Open item: the plugin's exact lifecycle wiring
+  isn't built/verified yet — see `structure.md`.) Gets full QUIC-based
   resilience parity with desktop, not the best-effort tier a plain PWA
   would've had. Sideloaded (installed directly from a built APK), no Play
   Store distribution needed for personal use.
@@ -254,7 +316,12 @@ install it into the local agent's config / bake it into the Android build)
   is "write a new pattern table," not a redesign. Holds for tools sharing
   the current CLI-coding-agent paradigm (persistent TUI, compose+submit,
   box-drawn permission prompts) — not guaranteed for a fundamentally
-  different interaction model.
+  different interaction model. **Pattern tables are YAML, fetched live
+  from GitHub and cached to disk** (embedded copy as offline/fresh-install
+  fallback) — see `structure.md`'s resolved open question. "Write a new
+  pattern table" therefore doesn't even require a server rebuild, just an
+  edit to the YAML. The launch command (spawning the tmux session/process)
+  stays compiled Go — only the prompt-recognition data is externalized.
 - **Git endpoints** — commit/push/pull/rebase against whatever remote the
   project is configured with (GitHub, a self-hosted Gitea, anything) — not
   hardcoded to Gitea. When the remote happens to be colocated on the same
@@ -269,7 +336,19 @@ install it into the local agent's config / bake it into the Android build)
 
 - Exact QUIC session/stream framing for multiplexing terminal output vs.
   git-proxy calls vs. control messages.
-- Tool-adapter pattern-table format (regex list? small DSL?).
+- Tool-adapter pattern-table format (regex list? small DSL?) — still open
+  on the exact schema, but **delivery mechanism resolved 2026-08-01:**
+  YAML, fetched live from GitHub by the server and cached to disk, with an
+  embedded fallback copy in the binary — see `structure.md`.
+- **New 2026-08-01 — server binary self-update.** `res-remote update`
+  subcommand (see `structure.md`'s `cmd/res-remote` subcommands section):
+  checks GitHub Releases for a newer tag, downloads the matching binary,
+  atomically replaces it, restarts via systemd. Manually triggered, not a
+  background timer — an unattended restart mid-session is worse than
+  updating one command-run late. Deliberately scoped to the binary only;
+  the adapter pattern tables above update independently and much more
+  often via their own live-fetch, precisely so a prompt-format fix doesn't
+  need to wait on a binary release at all.
 - ~~Session registry persistence — survives a Go server restart, or rebuilt
   from live tmux state on boot?~~ **Resolved in `workflow.md`:** persists to
   disk, not rebuilt from live tmux state — each clone's registry entry
@@ -296,7 +375,10 @@ install it into the local agent's config / bake it into the Android build)
   *projects Claude edits via the tool*, a separate concern. Either way,
   keep extension/agent versions in lockstep so they never drift out of
   protocol sync.
-- Frontend framework for the mobile UI — Vue is the current lean (user
-  already knows it, avoids stacking a new frontend framework on top of the
-  genuinely new Android/gomobile territory) but nothing is built yet, so
-  this is still open, not committed.
+- ~~Frontend framework for the mobile UI~~ **Resolved:** Vue, via
+  Capacitor wrapping `webui` directly into the Android build (see
+  Components above and `structure.md`) — not a separate framework, and
+  not a hand-written native shell around a `WebView` either.
+- Per-server labeling in the UI — servers need a short user-chosen name
+  (not just host:port) so the tree in `workflow.md` reads cleanly once a
+  repo has clones spread across more than one server.

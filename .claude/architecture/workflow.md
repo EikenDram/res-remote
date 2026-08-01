@@ -1,6 +1,6 @@
 # ResRemote — typical workflow
 
-Status: design sketch, draft. Last revised 2026-07-31. Builds on the
+Status: design sketch, draft. Last revised 2026-08-01. Builds on the
 architecture in `overview.md` — read that first for the topology and
 resilience model this walks through.
 
@@ -50,15 +50,22 @@ provisioning system.
 5. **Install the VS Code extension** — it fetches the matching local-agent
    binary from the same GitHub Release mechanism. Resolves overview.md's
    "bundle vs. fetch" open question in favor of fetch.
-6. **First-run wizard** — on activation, the extension checks whether the
-   local agent already has a config (`~/.res-remote/config.toml` or
+6. **Add-a-server wizard** — on activation, the extension checks whether
+   the local agent already has a config (`~/.res-remote/config.toml` or
    platform equivalent — deliberately the agent's own config file, not VS
    Code `settings.json`, since the same agent binary/logic also runs
-   embedded on Android, which has no `settings.json` to read). If missing,
-   it walks through a one-time setup, machine-wide rather than
-   per-workspace — configure once, every repo you open afterward just
-   reuses it, no re-prompting:
-   - **Prompt 1: VPS address** (host:port).
+   embedded on Android, which has no `settings.json` to read), and whether
+   that config's servers list is empty. If so, it walks through setup for
+   one server. This is **not a one-time-ever step**: per overview.md's
+   "Multi-server" section, the same wizard is reachable any time afterward
+   via a **"+ Add Server"** command (also offered inline from the "+ New
+   Clone" flow's server picker, step 2 below) to enroll a second, third,
+   etc. server — each addition is machine-wide, not per-workspace, so once
+   a server is added every repo you open can see it, no re-prompting per
+   project.
+   - **Prompt 1: server address** (host:port) and a short display name
+     (overview.md's open item on per-server labeling — needed once more
+     than one server exists).
    - **Prompt 2: which credential path** — the wizard surfaces the choice
      from step 4/6 directly as two options:
      - **Paste admin token** → agent generates its own keypair locally and
@@ -67,10 +74,13 @@ provisioning system.
        bad connection just means a slower first setup, not a failure).
      - **Browse to cert files** → point at the private key + cert already
        copied over from `res-remote client <name>` on the VPS.
-   - Either way, the result gets written into the agent's config file, and
-     the wizard doesn't run again on this machine.
-7. **First connect** — mTLS handshake test, confirms steps 1-6 actually
-   worked before anyone tries to open a real session.
+   - Either way, the result gets appended as a new entry in the agent
+     config's servers list — each server keeps its own cert bundle,
+     per overview.md's Authentication section, since each VPS is its own
+     private CA.
+7. **First connect** — mTLS handshake test against the newly added server,
+   confirms steps 1-6 actually worked before anyone tries to open a real
+   session on it.
 
 ### First project
 
@@ -101,39 +111,53 @@ provisioning system.
    prompting).
 2. **Repo/clone panel** (sidebar `TreeView`, already sketched as a
    component in overview.md) — the real hierarchy is repo → clone →
-   session, not a flat list of sessions:
+   session, not a flat list of sessions. A clone now carries **which
+   configured server it lives on** as part of its identity (label shown
+   as e.g. `feature-x @ home-server`), rather than the tree gaining a
+   whole separate top-level layer for servers — a repo's clones can be
+   spread across more than one server, and this keeps "repo" as the one
+   thing you're actually looking for day to day:
    - **Top level: repos**, identified by remote URL. Auto-matched against
      whatever the currently-open VS Code workspace's own git remote is, so
      a repo you already have open locally doesn't need a manual "register
      this project" step.
-   - **Under each repo: clones on the VPS.** A clone is a `git worktree`,
-     deliberately not a full separate `git clone` — worktrees share the
-     one object store, so N parallel checkouts of the same repo cost the
+   - **Under each repo: clones, each pinned to one configured server.** A
+     clone is a `git worktree` on that server, deliberately not a full
+     separate `git clone` — worktrees share the one object store, so N
+     parallel checkouts of the same repo *on the same server* cost the
      disk of their working files only, not the full history N times over
-     (matters given the limited-VPS discussion earlier). Each clone has
-     its own branch and its own working directory.
+     (matters given the limited-VPS discussion earlier; doesn't apply
+     across servers, which never share storage). Each clone has its own
+     branch and its own working directory.
    - **Under each clone: at most one tmux session**, running the tool
      adapter. This is what "two sessions on the same repo" actually means
-     now — two separate worktrees on two branches, never two processes
-     sharing one directory (the same-directory race concern from earlier
-     stays solved, just one level down from where it was before).
+     now — two separate worktrees on two branches (possibly on two
+     different servers), never two processes sharing one directory (the
+     same-directory race concern from earlier stays solved, just one
+     level down from where it was before).
    - **Click a clone's session** → attach. Terminal tab opens, backed by
-     the offset-catch-up stream resuming from wherever the buffer left off.
-   - **"+ New Clone"** → pick a branch (existing or new) and a **tool
-     adapter** (just Claude Code as an option for now; overview.md already
-     treats this as swappable, so more entries here later is "add a
-     pattern table," not a redesign). Creates the worktree on the VPS,
-     starts a tmux session running the chosen tool in it.
+     the offset-catch-up stream (tagged with that clone's server ID, per
+     overview.md's Multi-server section) resuming from wherever the
+     buffer left off.
+   - **"+ New Clone"** → pick a **server** (from the configured list, or
+     inline **"+ Add Server"** triggering the Phase-1 wizard for just that
+     one server), a branch (existing or new), and a **tool adapter** (just
+     Claude Code as an option for now; overview.md already treats this as
+     swappable, so more entries here later is "add a pattern table," not
+     a redesign). Creates the worktree on the chosen server, starts a
+     tmux session running the chosen tool in it.
    - **The tool choice is saved as part of the clone's registry entry**,
-     durably (disk, not just in-memory) — this is what makes reopening a
-     repo "just work" without re-prompting: if the VPS ever restarts and
-     tmux comes back empty, the server knows, per clone, which tool to
-     relaunch automatically rather than asking again. This also settles
-     overview.md's open question on session-registry persistence in favor
-     of "persists to disk," specifically for this reason.
+     durably (disk, not just in-memory, on whichever server the clone is
+     on) — this is what makes reopening a repo "just work" without
+     re-prompting: if that server ever restarts and tmux comes back
+     empty, it knows, per clone, which tool to relaunch automatically
+     rather than asking again. This also settles overview.md's open
+     question on session-registry persistence in favor of "persists to
+     disk," specifically for this reason.
    - **Delete/stop on a clone** → tears down its tmux session and removes
-     the worktree, freeing both the VPS disk and the concurrency-cap slot
-     (Phase 1 VPS-side discussion) it was holding.
+     the worktree on that clone's server, freeing both that server's disk
+     and the concurrency-cap slot (Phase 1 VPS-side discussion) it was
+     holding — never touches any other configured server.
 3. **Local git clone** (on the dev machine, separate from the VPS-side
    worktrees above) already sitting there for parallel edits; git action
    buttons hit the VPS git endpoints.
@@ -153,7 +177,17 @@ workspace.)
   precondition, matching overview.md treating it as just-another-remote.
 - Concurrency cap enforcement — what happens when "+ New Session" is
   clicked past whatever cap a given VPS is configured with (error? prompt
-  to stop an existing one first?).
+  to stop an existing one first?). Now per-server rather than global, but
+  otherwise unchanged by multi-server.
+- Same repo cloned on two different configured servers at once — any need
+  to warn or dedupe, or just treat it like today's same-repo-two-branches
+  case (two independent clones, no special handling)? Leaning toward the
+  latter — nothing about a second server makes the two clones any more
+  coupled than two branches on one server already are.
+- Removing a server from the config — what happens to its clones/sessions
+  in the tree (just disappear since the agent stops connecting? explicit
+  "forget server" step that also warns about orphaned VPS-side state it
+  can no longer reach)? Not addressed yet.
 - Everything still open in `overview.md` (QUIC framing, tool-adapter
   pattern-table format, session registry persistence, etc.) — unaffected by
   this document.

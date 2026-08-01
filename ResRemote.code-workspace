@@ -1,0 +1,30 @@
+{
+	"folders": [
+		{ "name": "webui (Vue)", "path": "webui" },
+		{ "name": "core (Go)", "path": "core" },
+		{ "name": "extension (VS Code)", "path": "extension" },
+		{ "name": "installer", "path": "installer" },
+		{ "name": "res-remote", "path": "." },
+	],
+	"settings": {
+		"files.exclude": {
+			"**/node_modules": true,
+			"**/dist": true,
+			"**/out": true,
+			"**/.git": true
+		},
+		"search.exclude": {
+			"**/node_modules": true,
+			"**/dist": true,
+			"**/out": true
+		}
+	},
+	"extensions": {
+		"recommendations": [
+			"golang.go",
+			"dbaeumer.vscode-eslint",
+			"esbenp.prettier-vscode",
+			"Vue.volar"
+		]
+	}
+}

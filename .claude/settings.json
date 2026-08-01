@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(grep:*)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
+      "Bash(go run:*)",
+      "Bash(go build:*)",
+      "Bash(swag init:*)",
+      "Bash(nswag run:*)",
+      "Bash(./gen.ps1)",
+      "Bash(./client.ps1)",
+      "Bash(ask-deepseek *)",
+      "Bash(write-deepseek *)",
+      "Bash(sed *)",
+      "Edit(.claude/plans/*)"
+    ]
+  },
+  "autoMemoryDirectory": ".claude/memory",
+  "plansDirectory": ".claude/plans",
+  "env": {
+    "ENABLE_TOOL_SEARCH": "true"
+  }
+}
