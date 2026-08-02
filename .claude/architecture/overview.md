@@ -85,12 +85,12 @@ single-server fields an earlier draft assumed. Adding a server reruns the
 same Phase-1 enrollment wizard described in `workflow.md` — it's a
 per-server action, repeatable any time, not a one-time-ever step.
 
-The localhost-facing side (`pkg/agent/localsrv`, talked to by both the VS
+The localhost-facing side (`pkg/agent/routes`, talked to by both the VS
 Code extension and the Android WebView) tags every session/catch-up/submit
 call with a server ID, so the client picks which server a given tmux
-session lives on. This lives entirely in `localsrv` and the servers list,
+session lives on. This lives entirely in `routes` and the servers list,
 so it's not Android- or extension-specific — both clients get the same
-multi-server capability because both go through `localsrv`.
+multi-server capability because both go through `routes`.
 
 ## Transport & resilience — the important part
 

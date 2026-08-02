@@ -32,25 +32,46 @@ res-remote/
 │   ├── cmd/
 │   │   ├── res-remote/             # VPS binary — cobra subcommands, see below
 │   │   └── res-remote-agent/       # desktop local-agent binary (thin main)
-│   ├── pkg/                     # reused across cmd/* and mobile/
+│   ├── pkg/                     # both application stacks + the shared kernel between them — see below
 │   │   ├── protocol/               # wire types: catch-up req/resp, submit+dedup token, control msgs
 │   │   ├── transport/              # QUIC dial/listen + mTLS setup, shared by server & agent
 │   │   ├── compress/               # zstd wrapper (dictionary-ready per overview.md v2 note)
-│   │   └── agent/                  # local-agent core: Start(ctx, cfg) library, no OS-process assumptions
-│   │       │                         # cfg holds a *list* of servers (host:port + cert bundle each)
-│   │       ├── catchup/              # offset catch-up long-poll loop, one instance per configured server
-│   │       ├── submit/               # dedup-token submit loop, one instance per configured server
-│   │       └── localsrv/             # single localhost HTTP/WS listener, multiplexes all servers by
-│   │                                 # server ID (extension + webui's Capacitor plugin both talk to
-│   │                                 # this one listener)
-│   ├── internal/                 # private to one binary, not reused elsewhere
+│   │   ├── agent/                   # local-agent core: Start(ctx, cfg) library, no OS-process assumptions
+│   │   │   │                         # cfg holds a *list* of servers (host:port + cert bundle each)
+│   │   │   ├── model/                 # cached Session transcript, catch-up offset/cursor state
+│   │   │   ├── app/                   # business logic: what to do with catch-up bytes, submit
+│   │   │   │   │                     # orchestration, history-cache lookups — knows nothing about QUIC
+│   │   │   │   └── interfaces.go        # ports: Exchange, LocalHistoryStore
+│   │   │   ├── exchange/              # implements the Exchange port — client side of model.md's
+│   │   │   │                         # "Exchange protocol": long-poll catch-up loop, dedup-tokened
+│   │   │   │                         # submit loop, instant reads, the retry-until-ack mechanism —
+│   │   │   │                         # built on pkg/transport, mirrors the server's exchange/
+│   │   │   ├── infra/                 # implements app's remaining ports: historystore (local
+│   │   │   │                         # session-history cache — format tbd)
+│   │   │   ├── errorcode/             # structured error taxonomy — e.g. distinguishing dial failure vs.
+│   │   │   │                         # server-side rejection, mirrors the server's errorcode/
+│   │   │   ├── locale/                # user-facing strings the agent itself produces (CLI output,
+│   │   │   │                         # notifications); English-only today, mirrors the server's locale/
+│   │   │   └── routes/                # single localhost HTTP/WS listener, multiplexes all servers by
+│   │   │                             # server ID — the agent's local-facing API surface (extension +
+│   │   │                             # webui's Capacitor plugin both talk to this one listener)
 │   │   └── server/                  # VPS core
-│   │       ├── registry/              # session registry, disk-persisted (workflow.md decision)
-│   │       ├── tmuxbridge/            # send-keys / pipe-pane driver
-│   │       ├── adapters/              # launch cmd (claude.go, ...) + YAML pattern-table fetcher/cache
-│       │                         # (patterns live as data, fetched from GitHub — see Open questions)
-│   │       ├── gitops/                # commit/push/pull/rebase endpoints
-│   │       └── cli/                   # init / client <name> / serve subcommand impls
+│   │       ├── model/                 # entities: Repository, Workspace, Session, Device, AdminToken
+│   │       ├── app/                   # use cases: create/delete workspace, submit+dedup, close/open
+│   │       │   │                     # session, revoke device, fetch history...
+│   │       │   └── interfaces.go        # ports: RegistryStore, GitClient, TmuxDriver, HistoryBackend,
+│   │       │                           # PatternSource
+│   │       ├── infra/                 # implements app's ports: registry (JSON store), gitops,
+│   │       │                         # tmuxbridge, adapters (YAML pattern-table fetcher/cache), historybackend
+│   │       │                         # (local/s3 — see model.md's "History storage")
+│   │       ├── exchange/              # QUIC message dispatch → app calls — named for model.md's
+│   │       │                         # "Exchange protocol" (the long-poll/instant-read/dedup-mutation
+│   │       │                         # trio), kept distinct from "routes" which here means an API-style
+│   │       │                         # local listener, not this resilient wire protocol
+│   │       ├── errorcode/             # structured error taxonomy crossing the wire
+│   │       ├── locale/                # user-facing strings; English-only today, seamed for more later
+│   │       └── cli/                   # composition root — wires infra impls into app; init / client
+│   │                                 # <name> / serve / update subcommand impls
 │   └── mobile/
 │       └── agentbind/               # gomobile-bind shim wrapping pkg/agent for Android .aar,
 │                                    # consumed by a custom Capacitor plugin in webui/android (see below)
@@ -71,12 +92,18 @@ res-remote/
 └── .claude/architecture/        # this doc + overview.md + workflow.md
 ```
 
-**`pkg/` vs `internal/server/`:** the dividing line is reuse, not
-visibility (both sit under the same module, so Go's `internal/` access
-rule doesn't actually separate them here) — `pkg/` holds anything imported
-by more than one entrypoint (both `cmd/*` binaries, or `mobile/agentbind`);
-`internal/server/` holds wiring that's only ever pulled into the one VPS
-binary.
+**No `internal/` in this module — `pkg/agent` and `pkg/server` sit side by
+side.** An earlier draft put the server under `internal/server/` on a
+reuse argument (only one binary pulls it in, vs. `pkg/agent`'s two
+consumers) — dropped 2026-08-01 for consistency: `pkg/agent` can't move
+the other direction into `cmd/res-remote-agent/` because `mobile/agentbind`
+(a sibling of `cmd/`, not one of its binaries) needs to import it too, so
+unifying meant moving `server` to `pkg/` instead. Go's `internal/`
+compiler-enforced privacy was never doing real work here anyway — single
+module, no external importers — so nothing is lost. `cmd/*` stays strictly
+thin main packages either way; `pkg/{agent,server}` are the two
+application stacks, `pkg/{protocol,transport,compress}` is the shared
+kernel between them.
 
 ## Key decision: `pkg/agent` is a library, not a process
 
@@ -95,7 +122,7 @@ library API with no assumption it owns `main()` or a whole OS process.
 `cfg` carries the list of configured servers (`overview.md`'s
 "Multi-server" section); `Start` fans that out internally into one
 catchup/submit loop pair per server and brings up the single multiplexing
-`localsrv` listener — callers never juggle multiple `*Agent` handles for
+`routes` listener — callers never juggle multiple `*Agent` handles for
 multiple servers, they still get exactly one. Two thin callers:
 - `cmd/res-remote-agent/main.go` — desktop binary, owns its own process
   lifecycle, extension spawns/kills it.
@@ -144,7 +171,7 @@ What this does **not** change:
   survive-backgrounding reasons, etc.) — flagging this explicitly rather
   than asserting it's solved.
 - **The localhost contract is unchanged** — the plugin still talks to the
-  embedded agent's `localsrv` listener exactly like the desktop extension
+  embedded agent's `routes` listener exactly like the desktop extension
   talks to its local agent process; `webui`'s own app code (`src/`)
   doesn't know or care that it's talking to an in-process plugin bridge
   on Android vs. `localhost:<port>` in a browser/dev context, provided the
@@ -163,7 +190,7 @@ pinning that could skew silently.
 
 `workflow.md` describes three invocations of what's clearly one binary —
 structured as one Cobra root command (`github.com/spf13/cobra`, added
-2026-08-01; skeleton wired in `internal/server/cli`, subcommand bodies
+2026-08-01; skeleton wired in `pkg/server/cli`, subcommand bodies
 still stubs pending the registry/transport/CA work they depend on). Bare
 invocation runs the same `RunE` as `serve`, matching `workflow.md`'s
 "or bare invocation, as the systemd `ExecStart`" note.

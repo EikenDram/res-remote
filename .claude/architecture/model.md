@@ -95,6 +95,49 @@ moves from Workspace down to Session at that point. Deliberately not
 designed in now — no requirement for it today, and the migration is
 contained to those two fields, not a rewrite.
 
+## Buffer
+
+Not a stored entity of its own — a Session's buffer is a plain
+append-only file the server keeps, addressed by the offsets already on
+Session above. How bytes actually get into it, added 2026-08-01:
+
+**Streaming — `tmux pipe-pane`.** tmux can pipe everything written to a
+pane into an external command as it happens:
+`tmux pipe-pane -t <pane> -O 'cat >> <fifo>'`. That's pointed at a named
+pipe (FIFO) the Go server itself opens and reads from, not a plain log
+file directly — the server's read loop, for each chunk read: (1) appends
+it to the Session's on-disk buffer file, advancing the monotonic
+write-offset, and (2) wakes up any long-poll catch-up request currently
+blocked waiting past that offset (the long-poll shape from "Exchange
+protocol" below).
+
+This raw stream includes ANSI escape codes (colors, cursor movement, the
+box-drawn TUI) — the server never parses or emulates a terminal, it's
+just bytes in, bytes out. The VS Code extension's terminal tab reuses VS
+Code's own xterm.js renderer (`overview.md`'s Components section), so the
+client-side terminal emulator handles rendering it, same as any real
+local terminal. Adapter pattern-matching runs against this same raw
+stream server-side, independently of the client-facing copy.
+
+**Fresh attach — `tmux capture-pane`, not full replay.** A client with no
+prior offset (first attach, or a gap long enough that replaying from
+Session-start would be wasteful) doesn't replay the whole stream —
+`tmux capture-pane -t <pane> -e -p` gives the *current* rendered screen
+directly (tmux already tracks this internally, free for us), seeding the
+client's terminal at the right visual state. Ordinary offset-based
+catch-up then only ever has to cover bounded gaps (reconnects,
+blackouts), not a whole Session from zero — this is also why the durable
+buffer only needing to cover the resilience window (see "Buffer
+retention" under Session above) holds up in practice.
+
+**Open nuance — server restart while tmux panes survive it.** systemd
+restarts the `res-remote` process; tmux itself is a separate long-lived
+process family, so its panes can outlive the restart. The old FIFO reader
+is gone when that happens, so on startup the server needs to explicitly
+toggle `pipe-pane` off/on against a fresh FIFO for every Workspace it
+reattaches to, rather than assume a reader is still listening. Not fully
+designed yet — flagged as a required startup-reattachment step.
+
 ## History storage (optional, server-side)
 
 Added 2026-08-01 because disk headroom varies by deployment — this
@@ -174,8 +217,20 @@ never the plaintext.
   current Session's buffer, bounded to the resilience window — see
   Session above. Exact on-disk format (plain file with an offset index?)
   still open, but the unbounded-growth concern is gone.
-- Agent-side history store format/location — not designed yet (SQLite?
-  flat files per Session?). Deferred until the agent's own design pass.
+- ~~Agent-side history store format/location~~ **Resolved 2026-08-01:**
+  SQLite via `modernc.org/sqlite` (pure-Go, no cgo) — unlike the registry,
+  history genuinely grows unbounded and benefits from real queries
+  (list/paginate sessions, future text search), so the tradeoff favors a DB
+  here. The cgo-free driver matters because this code runs identically on
+  desktop and, via `gomobile bind`, embedded in the Android process — a
+  cgo-based driver would need NDK cross-compilation per Android ABI on top
+  of the desktop release matrix. Location isn't fixed at build time:
+  `gomobile`-bound code has no access to Android's `Context`, so the data
+  directory is injected into `pkg/agent`'s `Start(ctx, cfg)` via `cfg`
+  (desktop supplies its own app-data dir, the Capacitor plugin supplies
+  `Context.getFilesDir()`). Lives behind the `LocalHistoryStore` port in
+  `pkg/agent/app/interfaces.go`, implemented in `pkg/agent/infra` per
+  `structure.md`.
 - Device revocation enforcement — presumably checked at the QUIC/mTLS
   handshake (reject if `cert_serial` is `revoked`), not yet detailed.
 

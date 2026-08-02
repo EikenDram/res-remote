@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/EikenDram/res-remote/core/internal/server/cli"
+	"github.com/EikenDram/res-remote/core/pkg/server/cli"
 )
 
 func main() {
