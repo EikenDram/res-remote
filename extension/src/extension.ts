@@ -1,26 +1,29 @@
-// The module 'vscode' contains the VS Code extensibility API
-// Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { listServers } from './agent/client';
+import { ensureAgent } from './agent/manager';
+import { registerAllCommands } from './commands/index';
+import { SetupPanel } from './ui/panels/SetupPanel';
 
-// This method is called when your extension is activated
-// Your extension is activated the very first time the command is executed
-export function activate(context: vscode.ExtensionContext) {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+    let agentPort: number;
+    try {
+        agentPort = await ensureAgent(context);
+    } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        vscode.window.showErrorMessage(`res-remote: ${msg}`);
+        return;
+    }
 
-	// Use the console to output diagnostic information (console.log) and errors (console.error)
-	// This line of code will only be executed once when your extension is activated
-	console.log('Congratulations, your extension "res-remote" is now active!');
+    const getPort = async (): Promise<number> => agentPort;
 
-	// The command has been defined in the package.json file
-	// Now provide the implementation of the command with registerCommand
-	// The commandId parameter must match the command field in package.json
-	const disposable = vscode.commands.registerCommand('res-remote.helloWorld', () => {
-		// The code you place here will be executed every time your command is executed
-		// Display a message box to the user
-		vscode.window.showInformationMessage('Hello World from res-remote!');
-	});
+    const servers = await listServers(agentPort).catch(() => []);
+    if (servers.length === 0) {
+        SetupPanel.show(context, agentPort);
+    }
 
-	context.subscriptions.push(disposable);
+    for (const d of registerAllCommands(context, getPort)) {
+        context.subscriptions.push(d);
+    }
 }
 
-// This method is called when your extension is deactivated
-export function deactivate() {}
+export function deactivate(): void {}

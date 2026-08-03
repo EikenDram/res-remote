@@ -55,9 +55,10 @@ For multi-step tasks, state a brief plan:
 ```
 
 ## 5. Documentation 
-Plans are in `.claude/plans`
-Architecture is in `.claude/architecture`
-Code reviews are in `.claude/reviews`
+All documentation paths are relative to the repo root, NOT the user's home `.claude` directory
+Plans are in `c:\Work\ResRemote\.claude\plans`
+Architecture is in `c:\Work\ResRemote\.claude\architecture`
+Code reviews are in `c:\Work\ResRemote\.claude\reviews`
 
 ## 6. DeepSeek Delegation Tools (Token Saving)
 

@@ -23,3 +23,6 @@ android/*.iml
 # Editor / OS
 .DS_Store
 Thumbs.db
+
+# Dev tools
+tools/deploy/*.bundle
