@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
+import { ChatView } from '../ui/views/ChatView';
 import { registerAddServer } from './addServer';
 
 export function registerAllCommands(
-    ctx: vscode.ExtensionContext,
-    getPort: () => Promise<number>,
+    _ctx: vscode.ExtensionContext,
+    _getPort: () => Promise<number>,
+    chatView: ChatView,
 ): vscode.Disposable[] {
-    return [registerAddServer(ctx, getPort)];
+    return [registerAddServer(chatView)];
 }

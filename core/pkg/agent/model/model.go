@@ -7,12 +7,10 @@ import (
 )
 
 type ServerConfig struct {
-	Name     string `json:"name"`
-	Addr     string `json:"addr"`
-	CertFile string `json:"cert_file"`
-	KeyFile  string `json:"key_file"`
-	CAFile   string `json:"ca_file"`
-	Error    string `json:"error,omitempty"`
+	Name       string `json:"name"`
+	Addr       string `json:"addr"`
+	BundleFile string `json:"bundle_file"`
+	Error      string `json:"error,omitempty"`
 }
 
 type AgentConfig struct {

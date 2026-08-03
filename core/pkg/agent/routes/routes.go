@@ -62,6 +62,8 @@ func (r *Routes) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /servers/{name}/workspaces/{id}/key", r.sendKey)
 
 	mux.HandleFunc("GET /servers/{name}/sessions/{id}/stream", r.streamSession)
+
+	mux.HandleFunc("GET /servers/{name}/chat", r.chat)
 }
 
 // --- helpers ---

@@ -1,12 +1,10 @@
 import * as vscode from 'vscode';
-import { SetupPanel } from '../ui/panels/SetupPanel';
+import { ChatView } from '../ui/views/ChatView';
 
 export function registerAddServer(
-    ctx: vscode.ExtensionContext,
-    getPort: () => Promise<number>,
+    chatView: ChatView,
 ): vscode.Disposable {
-    return vscode.commands.registerCommand('res-remote.addServer', async () => {
-        const port = await getPort();
-        SetupPanel.show(ctx, port);
+    return vscode.commands.registerCommand('res-remote.addServer', () => {
+        chatView.postAddServer();
     });
 }

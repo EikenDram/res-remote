@@ -1,7 +1,9 @@
 import * as cp from 'child_process';
+import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { readLockfile } from '../config/config';
 import { checkVersion, ensureBinary } from './downloader';
+import { out } from '../extension';
 
 export async function isRunning(port: number): Promise<boolean> {
     try {
@@ -14,13 +16,22 @@ export async function isRunning(port: number): Promise<boolean> {
 
 export async function ensureAgent(ctx: vscode.ExtensionContext): Promise<number> {
     const lock = readLockfile();
+    out.appendLine(`Lockfile: ${lock ? `port ${lock.port}` : 'not found'}`);
     if (lock && await isRunning(lock.port)) {
+        out.appendLine('Agent already running, checking version...');
         await checkVersion(lock.port, ctx);
         return lock.port;
     }
 
     const binaryPath = await ensureBinary(ctx);
-    cp.spawn(binaryPath, [], { detached: true, stdio: 'ignore' }).unref();
+    out.appendLine(`Starting agent: ${binaryPath}`);
+    if (!fs.existsSync(binaryPath)) {
+        throw new Error(`Agent binary not found: ${binaryPath}`);
+    }
+    const proc = cp.spawn(binaryPath, [], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    proc.stdout?.on('data', (d: Buffer) => out.appendLine(`[agent] ${d.toString().trimEnd()}`));
+    proc.stderr?.on('data', (d: Buffer) => out.appendLine(`[agent] ${d.toString().trimEnd()}`));
+    proc.unref();
 
     const port = await pollForAgent(5000);
     await checkVersion(port, ctx);

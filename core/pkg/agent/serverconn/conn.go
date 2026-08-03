@@ -19,7 +19,7 @@ const ServerMinVersion = "v0.1.0"
 // OpenStream dials a fresh QUIC connection, opens one stream, and writes req.
 // Caller must close both stream and conn when done.
 func OpenStream(ctx context.Context, cfg model.ServerConfig, req protocol.ClientMsg) (*quic.Stream, *quic.Conn, error) {
-	conn, err := transport.Dial(ctx, cfg.Addr, cfg.CertFile, cfg.KeyFile, cfg.CAFile)
+	conn, err := transport.Dial(ctx, cfg.Addr, cfg.BundleFile)
 	if err != nil {
 		return nil, nil, fmt.Errorf("dial: %w", err)
 	}

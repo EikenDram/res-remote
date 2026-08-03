@@ -86,7 +86,8 @@ export async function checkVersion(port: number, ctx: vscode.ExtensionContext): 
         return;
     }
 
-    if (!semver.satisfies(agentVersion, `^${AGENT_MIN_VERSION}`)) {
+    const coerced = semver.coerce(agentVersion);
+    if (!coerced || !semver.satisfies(coerced, `^${AGENT_MIN_VERSION}`)) {
         const choice = await vscode.window.showWarningMessage(
             `res-remote agent version ${agentVersion} is incompatible (need ^${AGENT_MIN_VERSION})`,
             'Download compatible version',

@@ -28,11 +28,11 @@ func (f *stringsFlag) String() string     { return strings.Join(*f, ",") }
 func (f *stringsFlag) Set(v string) error { *f = append(*f, v); return nil }
 
 func main() {
-	addr   := flag.String("addr", "eikendram.duckdns.org:7777", "server address")
+	addr := flag.String("addr", "eikendram.duckdns.org:7777", "server address")
 	bundle := flag.String("bundle", "", "path to .bundle file from 'res-remote client'")
 
 	// existing ops
-	submit  := flag.String("submit", "", "send text to tmux and exit")
+	submit := flag.String("submit", "", "send text to tmux and exit")
 	capture := flag.Bool("capture", false, "capture tmux pane and print it")
 	var keys stringsFlag
 	flag.Var(&keys, "key", "tmux key name to send (repeatable)")
@@ -42,19 +42,19 @@ func main() {
 
 	// list ops
 	listWorkspaces := flag.Bool("list-workspaces", false, "list workspaces")
-	listSessions   := flag.Bool("list-sessions", false, "list sessions (filtered by --workspace if set)")
-	listDevices    := flag.Bool("list-devices", false, "list devices")
+	listSessions := flag.Bool("list-sessions", false, "list sessions (filtered by --workspace if set)")
+	listDevices := flag.Bool("list-devices", false, "list devices")
 
 	// workspace mutations
 	createWorkspace := flag.String("create-workspace", "", "create workspace at this path")
-	branch          := flag.String("branch", "", "branch for --create-workspace")
+	branch := flag.String("branch", "", "branch for --create-workspace")
 	deleteWorkspace := flag.Bool("delete-workspace", false, "delete --workspace")
-	newSession      := flag.Bool("new-session", false, "open new session in --workspace")
+	newSession := flag.Bool("new-session", false, "open new session in --workspace")
 
 	// git ops
 	gitCommit := flag.String("git-commit", "", "commit all changes with this message (requires --workspace)")
-	gitPush   := flag.Bool("git-push", false, "git push (requires --workspace)")
-	gitPull   := flag.Bool("git-pull", false, "git pull --ff-only (requires --workspace)")
+	gitPush := flag.Bool("git-push", false, "git push (requires --workspace)")
+	gitPull := flag.Bool("git-pull", false, "git pull --ff-only (requires --workspace)")
 	gitRebase := flag.String("git-rebase", "", "git rebase <onto> (requires --workspace)")
 
 	flag.Parse()
@@ -63,33 +63,8 @@ func main() {
 		log.Fatal("--bundle is required")
 	}
 
-	tmp, err := os.MkdirTemp("", "connect-test-*")
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer os.RemoveAll(tmp)
-
-	if err := extractBundle(*bundle, tmp); err != nil {
-		log.Fatalf("extract bundle: %v", err)
-	}
-
-	var certFile, keyFile string
-	entries, _ := os.ReadDir(tmp)
-	for _, e := range entries {
-		name := e.Name()
-		if name == "ca.crt" {
-			continue
-		}
-		if filepath.Ext(name) == ".crt" {
-			base := name[:len(name)-4]
-			certFile = filepath.Join(tmp, name)
-			keyFile = filepath.Join(tmp, base+".key")
-		}
-	}
-	caFile := filepath.Join(tmp, "ca.crt")
-
 	fmt.Printf("dialing %s...\n", *addr)
-	conn, err := transport.Dial(context.Background(), *addr, certFile, keyFile, caFile)
+	conn, err := transport.Dial(context.Background(), *addr, *bundle)
 	if err != nil {
 		log.Fatalf("dial: %v", err)
 	}
