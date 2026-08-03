@@ -16,3 +16,8 @@ But after working a lot I found these QoL issues:
 - scrolling is straight up impossible on an android Termius client - swiping just moves the cursor in claude terminal, not scrolls the text above it.
 
 This gave me an idea of making some sort of software system which would allow me to work with claude running on a remote server from a vscode extension via some kind of resilient connection.
+
+# Architecture
+
+We'll have server binary running on a VPS and updating itself/configuration from the github; it's job is to authenticate clients, manage git repositories and tmux sessions. It'll capture tmux panel for live view, and also stream clause session' json to clients.
+
